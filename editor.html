@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>劇本編輯器</title>
+<style>
+body{margin:0 auto;max-width:720px;padding:10px;background:#0f2b33;color:#f3ead2;font:16px/1.5 "Noto Serif TC",serif}
+input,select,textarea{width:100%;box-sizing:border-box;font:inherit;padding:8px;border-radius:8px;border:0;margin:3px 0 8px}
+textarea{min-height:110px}
+button,label.b{font:inherit;font-weight:700;min-height:44px;padding:8px 12px;margin:3px;border:0;border-radius:8px;background:#e8b84a;color:#0f2b33;display:inline-block;box-sizing:border-box}
+details{border:1px solid #e8b84a;border-radius:10px;padding:8px;margin:8px 0}summary{font-weight:700;padding:6px}
+#warn{color:#ffb4a8;white-space:pre-line}#out{min-height:220px;font:13px monospace}
+</style></head><body>
+<h2>📜 劇本編輯器</h2>
+<label class="b">📂 開啟 md<input id="file" type="file" accept=".md,.txt" hidden></label><button id="online">讀取線上版</button><button id="addPack">＋ 資料片</button>
+<div id="list"></div><div id="warn"></div>
+<button id="down">⬇️ 下載 story.md</button><button id="copy">複製全文</button>
+<details><summary>預覽原始檔</summary><textarea id="out" readonly></textarea></details>
+<script>
+const $=id=>document.getElementById(id), NAMES=["白衣劍俠", "青衣儒俠", "斗笠浪客", "神威將軍", "百草醫仙", "落花劍姬", "赤衣遊俠", "紫霄仙姑", "太白仙翁", "少林小僧", "穿雲神射", "玲瓏千金", "採藥姑娘", "百草神婆", "暗夜行者", "天山長老", "神鐵匠師", "明燈書生", "風車萌童", "竹棒頑童", "紫裙幼女", "木劍小俠", "福氣童子", "粉裳師妹", "青衫劍俠", "紅裳俠女", "斗笠刀客", "斗笠影客", "神威戰將", "百草仙子", "逍遙遊俠", "逍遙書俠", "白衣劍仙", "紫衣仙姑", "粉衣仙姑", "太白靈童", "太白尊者", "靈猴行者", "神射獵戶", "玲瓏少女", "行者無戒", "飛鳳槍將", "鐵骨匠尊", "暗夜飛刃", "玄通道長", "文武奇俠", "習武頑童", "錦簇仙姝", "神箭追魂", "百草藥婆", "斗笠影刺", "風車童趣"], HEAD="<!--\n【劇本撰寫說明】這個區塊是註解，遊戲不會顯示。\n\n檔名固定為 story.md，與 index.html 放在同一資料夾，存成 UTF-8。\n\n# 資料片名稱        （必填，可寫多個資料片）\n## 章節名稱         （必填，一章就是一個任務，依序解鎖）\n任務：一句話任務目標\n旁白直接寫。\n白衣劍俠：台詞。名字和卡名相同會顯示頭像。\n妖獸：🐺 妖獸名稱\n五行：金、木、水、火、土 擇一\n氣血：30～3000（預設 120）\n獎勵：首通靈石，上限 200（預設 60）\n---\n單獨一行三個減號之後，是勝利後的劇情。\n\n注意：\n1. 進度以「資料片名稱＋章節名稱」記錄，上線後改名會視為新任務。\n2. 劇情內不要使用註解結束符號。\n3. 冒號可用全形或半形。\n-->";
+const chapter=()=>({title:'新章節',task:'',foe:'無名妖獸',face:'👹',el:'土',hp:120,reward:60,before:'',after:''});
+let data=[{title:'新資料片',ch:[chapter()]}], open=null;
+try{data=JSON.parse(localStorage.getItem('storyDraft'))||data}catch(e){}
+
+function parse(md){
+  const packs=[];let p=null,c=null,key='before';
+  for(const raw of md.replace(/^\uFEFF/,'').replace(/<!--[\s\S]*?-->/g,'').split(/\r?\n/)){
+    const t=raw.trim();let m;
+    if(m=t.match(/^##\s+(.+)/)){if(!p)continue;c={...chapter(),title:m[1]};p.ch.push(c);key='before'}
+    else if(m=t.match(/^#\s+(.+)/)){p={title:m[1],ch:[]};packs.push(p);c=null}
+    else if(!c||!t)continue;
+    else if(t==='---')key='after';
+    else if(m=t.match(/^任務[:：]\s*(.+)/))c.task=m[1];
+    else if(m=t.match(/^妖獸[:：]\s*(\p{Extended_Pictographic}\uFE0F?)?\s*(.+)/u)){c.face=m[1]||c.face;c.foe=m[2]}
+    else if(m=t.match(/^五行[:：]\s*([金木水火土])/))c.el=m[1];
+    else if(m=t.match(/^氣血[:：]\s*(\d+)/))c.hp=+m[1];
+    else if(m=t.match(/^獎勵[:：]\s*(\d+)/))c.reward=+m[1];
+    else c[key]+=(c[key]?'\n':'')+t;
+  }
+  return packs;
+}
+const build=d=>HEAD+'\n'+d.map(p=>`\n# ${p.title.trim()}\n`+p.ch.map(c=>`\n## ${c.title.trim()}\n${c.task?`任務：${c.task}\n`:''}${c.before.trim()}\n妖獸：${c.face} ${c.foe}\n五行：${c.el}\n氣血：${c.hp}\n獎勵：${c.reward}\n---\n${c.after.trim()}\n`).join('')).join('');
+function check(){
+  const w=[],seen=new Set();
+  if(!data.length)w.push('至少需要一個資料片');
+  data.forEach(p=>{
+    if(!p.title.trim())w.push('有資料片沒有名稱');
+    if(!p.ch.length)w.push(`「${p.title}」沒有章節`);
+    p.ch.forEach(c=>{
+      const at=`「${p.title}／${c.title}」`,key=p.title.trim()+'/'+c.title.trim();
+      if(!c.title.trim())w.push(at+'缺章節名稱');
+      if(seen.has(key))w.push(at+'名稱重複');seen.add(key);
+      if(!c.foe.trim())w.push(at+'缺妖獸名稱');
+      if(c.hp<30||c.hp>3000)w.push(at+'氣血需在 30～3000');
+      if(c.reward<0||c.reward>200)w.push(at+'獎勵需在 0～200');
+      if(/^\s*(#{1,2}\s|---\s*$|(任務|妖獸|五行|氣血|獎勵)[:：])|<!--|-->/m.test(c.before+'\n'+c.after))w.push(at+'劇情含格式保留字（#、---、欄位名或註解符號）');
+    });
+  });
+  return w;
+}
+function update(){
+  const w=check();$('warn').textContent=w.join('\n');$('down').disabled=$('copy').disabled=!!w.length;
+  $('out').value=build(data);
+  try{localStorage.setItem('storyDraft',JSON.stringify(data))}catch(e){}
+}
+function el(parent,tag,text,props={}){const e=document.createElement(tag);e.textContent=text;Object.assign(e,props);parent.appendChild(e);return e}
+function field(box,label,obj,k,tag='input',opts){
+  el(box,'div',label);const i=el(box,tag,'');
+  if(opts)opts.forEach(o=>el(i,'option',o));
+  if(k==='hp'||k==='reward')i.type='number';
+  i.value=obj[k];
+  i.oninput=()=>{obj[k]=i.type==='number'?Math.round(+i.value):i.value;update()};
+  return i;
+}
+const move=(a,i,d)=>{const j=i+d;if(j>=0&&j<a.length){[a[i],a[j]]=[a[j],a[i]];render()}};
+function remove(box,a,i){const b=el(box,'button','刪除',{onclick:()=>{if(b.dataset.ok){a.splice(i,1);render()}else{b.dataset.ok=1;b.textContent='再按一次刪除'}}})}
+function render(){
+  const L=$('list');L.innerHTML='';
+  data.forEach((p,n)=>{
+    const box=el(L,'details','',{open:true});el(box,'summary','資料片 '+(n+1));
+    field(box,'資料片名稱',p,'title');
+    p.ch.forEach((c,i)=>{
+      const d=el(box,'details','',{open:c===open});
+      el(d,'summary',`第 ${i+1} 個任務：${c.title}`);d.ontoggle=()=>{if(d.open)open=c};
+      field(d,'章節名稱',c,'title');field(d,'任務目標',c,'task');
+      for(const [k,label] of [['before','戰前劇情（一行一句）'],['after','勝利後劇情']]){
+        el(d,'div',label);const s=el(d,'select','');['插入角色台詞…',...NAMES].forEach(x=>el(s,'option',x));
+        const t=field(d,'',c,k,'textarea');
+        s.onchange=()=>{t.value+=(t.value&&!t.value.endsWith('\n')?'\n':'')+s.value+'：';c[k]=t.value;s.selectedIndex=0;t.focus();update()};
+      }
+      field(d,'妖獸圖示（emoji）',c,'face');field(d,'妖獸名稱',c,'foe');field(d,'五行',c,'el','select',[...'金木水火土']);
+      field(d,'氣血（30～3000）',c,'hp');field(d,'首通獎勵（0～200）',c,'reward');
+      el(d,'button','上移',{onclick:()=>move(p.ch,i,-1)});el(d,'button','下移',{onclick:()=>move(p.ch,i,1)});remove(d,p.ch,i);
+    });
+    el(box,'button','＋ 章節',{onclick:()=>{open=chapter();open.title='新章節 '+(p.ch.length+1);p.ch.push(open);render()}});
+    remove(box,data,n);
+  });
+  update();
+}
+function use(md){const d=parse(md);if(!d.length)return alert('找不到「# 資料片名稱」，未載入。');if(confirm('載入後會取代目前草稿，確定嗎？')){data=d;render()}}
+$('file').onchange=async e=>{const f=e.target.files[0];if(f)use(await f.text());e.target.value=''};
+$('online').onclick=async()=>{try{const r=await fetch('story.md',{cache:'no-cache'});if(!r.ok)throw 0;use(await r.text())}catch(e){alert('讀不到 story.md，請改用「開啟 md」。')}};
+$('addPack').onclick=()=>{data.push({title:'新資料片 '+(data.length+1),ch:[chapter()]});render()};
+$('down').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([build(data)],{type:'text/markdown'}));a.download='story.md';a.click()};
+$('copy').onclick=()=>navigator.clipboard.writeText(build(data)).then(()=>alert('已複製'),()=>alert('複製失敗，請從預覽框手動複製。'));
+render();
+</script></body></html>
