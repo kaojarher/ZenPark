@@ -55,11 +55,18 @@ label{display:inline-flex;align-items:center;padding:0 12px;margin:4px}
 @media(orientation:landscape){#app{grid-template:auto minmax(0,1fr)/minmax(0,1fr) 300px}header{grid-column:1/-1}#stage{margin-bottom:8px}#panel{align-self:end}nav{grid-template-columns:1fr 1fr}}
 #grow p{margin:8px 0}#grow button{padding:0 12px;margin:3px}button:disabled{opacity:.4}textarea{width:100%;height:70px}
 #story p{line-height:1.8;white-space:pre-wrap}#story button,#story label{margin:4px;padding:0 12px}#story img{width:44px;vertical-align:middle;margin-right:8px;border-radius:6px}
-#vfx{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;image-rendering:pixelated;pointer-events:none}
+#vfx{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
+#foeBox,#heroBox{position:absolute;left:50%;transform:translateX(-50%);pointer-events:none;display:none}
+.war #foeBox,.war #heroBox{display:block}
+#foeBox{top:8%;font-size:min(26vw,16vh,130px);line-height:1.2;filter:drop-shadow(0 8px 10px #000)}
+#heroBox{bottom:3%;height:26%;border-radius:10px}
+.war #fx{top:44%;bottom:30%}.war #fx.ult{background:none}
+#foeBox span{display:block}.hit{animation:hit .5s}#foeBox.dead span{opacity:0;transform:scale(.3) rotate(40deg);transition:.8s}
+@keyframes hit{20%{translate:-12px 0;filter:brightness(3)}40%{translate:10px 0}60%{translate:-6px 0}80%{translate:4px 0}}
 </style></head><body>
 <div id="app">
 <header><span id="foe">妖獸未現身</span><div class="bar"><i id="hp"></i></div><div class="bar"><i id="me" style="background:#4fbf8b"></i></div><div class="bar"><i id="qi"></i></div></header>
-<div id="stage"><video id="cam" playsinline muted></video><div id="guide"></div><div id="fx">⚔️ 仙俠卡牌錄</div><canvas id="vfx" width="160" height="200"></canvas></div>
+<div id="stage"><video id="cam" playsinline muted></video><div id="guide"></div><div id="foeBox"><span></span></div><img id="heroBox" alt=""><div id="fx">⚔️ 仙俠卡牌錄</div><canvas id="vfx" ></canvas></div>
 <div id="panel"><p id="msg">先抽卡，再出戰。滑動畫面即可出招。</p>
 <nav><button id="bCoin">🪙 抽卡</button><button id="bCam">📷 相機</button><button id="bScan">🔍 掃卡</button><button id="bBind">🔗 綁定</button><button id="bBook">📜 卡冊</button><button id="bGrow">🧘 修煉</button><button id="bStory">📖 任務</button><button id="bPlay" style="grid-column:1/-1;background:var(--red);color:#fff">⚔️ 出戰降妖</button></nav></div>
 </div>
@@ -198,15 +205,20 @@ $('bBind').onclick=()=>{
 
 /* pixelfx 攻擊特效 */
 let raf=0;
-function vfx(kinds){
+const OFF={L:[3,-16],R:[37,-23],U:[17,-50],D:[3,-48],ult:[-1,0],hurt:[33,-17]};
+function vfx(kinds,target){
   cancelAnimationFrame(raf);
-  const cv=$('vfx'),g=cv.getContext('2d'),img=g.createImageData(160,200),frame=PFX.createFrame(160,200);
-  const list=kinds.map(k=>{const m=PFX.FX[k],mid=k==='D'||k==='ult';return {f:PFX.createFx(m,{x:mid?80:66,y:mid?140:130}),speed:m.meta.loop?1:Math.max(1,m.meta.duration/1.1)}});
+  const box=$('stage').getBoundingClientRect(),r=$(target).getBoundingClientRect(),S=Math.min(box.width,box.height)/160;
+  const W=Math.round(box.width/S),H=Math.round(box.height/S),cx=(r.left+r.width/2-box.left)/S,cy=(r.top+r.height/2-box.top)/S;
+  const cv=$('vfx');cv.width=W;cv.height=H;
+  const g=cv.getContext('2d'),img=g.createImageData(W,H),frame=PFX.createFrame(W,H);
+  const hit=$(target);hit.classList.remove('hit');void hit.offsetWidth;hit.classList.add('hit');
+  const list=kinds.map(k=>{const m=PFX.FX[k];return {f:PFX.createFx(m,{x:Math.round(cx-OFF[k][0]),y:Math.round(cy-OFF[k][1])}),speed:m.meta.loop?1:Math.max(1,m.meta.duration/1.1)}});
   let last=performance.now(),age=0;
   (function step(now){
     const dt=Math.min(Math.max(now-last,0)/1000,.05);last=now;age+=dt;PFX.clearFrame(frame);
     list.forEach(e=>{if(age>1)e.f.stop();if(!e.f.done()){e.f.update(dt*e.speed);e.f.draw(frame)}});
-    if(age>1.4||list.every(e=>e.f.done()))return g.clearRect(0,0,160,200);
+    if(age>1.4||list.every(e=>e.f.done()))return g.clearRect(0,0,W,H);
     PFX.composite(frame,img.data,null);g.putImageData(img,0,0);raf=requestAnimationFrame(step);
   })(last);
 }
@@ -223,23 +235,25 @@ async function fight(q){
   const c=cards[sel], boss=!q&&save.stage%5===0, [face,foe,el]=q?[q.face,q.foe,q.el]:[['🐺','噬月狼妖','木'],['🐍','寒潭蛇魅','水'],['🦂','赤焰蠍王','火'],['🗿','鎮山石魔','土'],['🦅','鐵翼妖鵰','金']][Math.random()*5|0];
   const adv=beats[c.el]===el?1.5:1;const max=q?q.hp:Math.round(80*(1+.2*(save.stage-1))*(boss?1.5:1)),full=100+(plv()-1)*5;let hp=max,me=full,qi=0;
   const bars=()=>{$('hp').style.width=Math.max(hp,0)/max*100+'%';$('me').style.width=Math.max(me,0)/full*100+'%';$('qi').style.width=Math.min(qi,100)+'%'};
+  $('foeBox').firstChild.textContent=face;$('foeBox').className='';$('heroBox').src=c.img;$('stage').classList.add('war');
   bars();$('foe').textContent=`${q?q.title:`第 ${save.stage} 關${boss?'首領':''}`} ${face} ${foe}（${el}）　${c.name}${adv>1?'・五行克制':''}`;
   for(let n=0;n<16&&hp>0&&me>0;n++){
     const ult=qi>=100, need='LRUD'[Math.random()*4|0];
-    fx(ult?`<b>${face}</b>靈力圓滿！任意滑動施放奧義`:`<b>${face}</b>${skills[need][0]} ${skills[need][1]}`,'',0);
+    fx(ult?`靈力圓滿！任意滑動施放奧義`:`${skills[need][0]} ${skills[need][1]}`,'',0);
     const got=await new Promise(ok=>{const t=setTimeout(()=>ok(null),2200);turn=d=>{clearTimeout(t);ok(d)}});
     turn=null;
     if(got&&(ult||got===need)){
-      const dmg=Math.round(pow(sel)/80*adv*(ult?3:1));hp-=dmg;vfx(ult?['ult','D']:[got]);if(ult)count('ult');qi=ult?0:qi+25;tone(ult?988:660);
-      fx(`<img src="${c.img}" alt="">${ult?'萬劍歸宗':skills[need][1]}　-${dmg}`,ult?'ult':'');
-    }else{me-=Math.min(12+save.stage,35)*(boss?1.2:1);tone(160);vfx(['hurt']);fx(`<b>${face}</b>妖獸反擊！`)}
+      const dmg=Math.round(pow(sel)/80*adv*(ult?3:1));hp-=dmg;vfx(ult?['ult','D']:[got],'foeBox');if(ult)count('ult');qi=ult?0:qi+25;tone(ult?988:660);
+      fx(`${ult?'萬劍歸宗':skills[need][1]}　-${dmg}`,ult?'ult':'');
+    }else{me-=Math.min(12+save.stage,35)*(boss?1.2:1);tone(160);vfx(['hurt'],'heroBox');fx('妖獸反擊！')}
     bars();await new Promise(r=>setTimeout(r,1000));
   }
   playing=false;$('guide').hidden=false;
-  const win=hp<=0;if(win)vfx(['ult']);fx(win?`<img src="${c.img}" alt="">降妖成功！`:`<b>${face}</b>${me<=0?'敗退，再修煉一番':'妖獸遁走了'}`,win?'ult':'',3500);
+  const win=hp<=0;if(win){$('foeBox').classList.add('dead');vfx(['ult'],'foeBox')}fx(win?'降妖成功！':me<=0?'敗退，再修煉一番':'妖獸遁走了',win?'ult':'',3500);
   const gem=win?40+save.stage*2+(boss?100:0):10, exp=win?50+save.stage*3:15;
   save.gem+=gem;save.xp+=win?35:10;addExp(sel,exp);if(win){if(!q)save.stage++;count('win')}store();status();
   say(`${win?'勝利！':'敗退仍有收穫。'}💎+${gem}　角色經驗 +${exp}。可到「修煉」升級突破。`);
+  setTimeout(()=>{if(!playing)$('stage').classList.remove('war')},3500);
   return win;
 }
 $('bPlay').onclick=()=>fight();
