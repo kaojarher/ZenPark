@@ -56,6 +56,7 @@ label{display:inline-flex;align-items:center;padding:0 12px;margin:4px}
 #grow p{margin:8px 0}#grow button{padding:0 12px;margin:3px}button:disabled{opacity:.4}textarea{width:100%;height:70px}
 #story p{line-height:1.8;white-space:pre-wrap}#story button,#story label{margin:4px;padding:0 12px}#story img{width:44px;vertical-align:middle;margin-right:8px;border-radius:6px}
 #vfx{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
+#drop{position:absolute;left:50%;bottom:3%;height:26%;border-radius:10px;display:none;pointer-events:none;z-index:3}
 #foeBox,#heroBox{position:absolute;left:50%;transform:translateX(-50%);pointer-events:none;display:none}
 .war #foeBox,.war #heroBox{display:block}
 #foeBox{top:8%;font-size:min(26vw,16vh,130px);line-height:1.2;filter:drop-shadow(0 8px 10px #000)}
@@ -68,7 +69,7 @@ label{display:inline-flex;align-items:center;padding:0 12px;margin:4px}
 </style></head><body>
 <div id="app">
 <header><span id="foe">妖獸未現身</span><div class="bar"><i id="hp"></i></div><div class="bar"><i id="me" style="background:#4fbf8b"></i></div><div class="bar"><i id="qi"></i></div></header>
-<div id="stage"><video id="cam" playsinline muted></video><div id="guide"></div><div id="foeBox"><span></span></div><img id="heroBox" alt=""><canvas id="lane" width="300" height="300"></canvas><div id="fx">⚔️ 仙俠卡牌錄</div><canvas id="vfx" ></canvas></div>
+<div id="stage"><video id="cam" playsinline muted></video><div id="guide"></div><div id="foeBox"><span></span></div><img id="heroBox" alt=""><img id="drop" alt=""><canvas id="lane" width="300" height="300"></canvas><div id="fx">⚔️ 仙俠卡牌錄</div><canvas id="vfx" ></canvas></div>
 <div id="panel"><p id="msg">先抽卡，再出戰。依畫面九宮格的箭頭方向滑動卡片（或手指）出招。</p>
 <nav><button id="bCoin">🪙 抽卡</button><button id="bCam">📷 相機</button><button id="bScan">🔍 掃卡</button><button id="bBind">🔗 綁定</button><button id="bBook">📜 卡冊</button><button id="bGrow">🧘 修煉</button><button id="bStory">📖 任務</button><button id="bCalib">🧭 校正</button><button id="bPlay" style="grid-column:1/-1;background:var(--red);color:#fff">⚔️ 出戰降妖</button></nav></div>
 </div>
@@ -237,7 +238,7 @@ async function fight(q){
   const c=cards[sel], boss=!q&&save.stage%5===0, [face,foe,el]=q?[q.face,q.foe,q.el]:[['🐺','噬月狼妖','木'],['🐍','寒潭蛇魅','水'],['🦂','赤焰蠍王','火'],['🗿','鎮山石魔','土'],['🦅','鐵翼妖鵰','金']][Math.random()*5|0];
   const adv=beats[c.el]===el?1.5:1;const max=q?q.hp:Math.round(80*(1+.2*(save.stage-1))*(boss?1.5:1)),full=100+(plv()-1)*5;let hp=max,me=full,qi=0;
   const bars=()=>{$('hp').style.width=Math.max(hp,0)/max*100+'%';$('me').style.width=Math.max(me,0)/full*100+'%';$('qi').style.width=Math.min(qi,100)+'%'};
-  $('foeBox').firstChild.textContent=face;$('foeBox').className='';$('heroBox').src=c.img;$('stage').classList.add('war');
+  $('foeBox').firstChild.textContent=face;$('foeBox').className='';$('heroBox').src=c.img;$('drop').style.display='none';$('stage').classList.add('war');
   bars();$('foe').textContent=`${q?q.title:`第 ${save.stage} 關${boss?'首領':''}`} ${face} ${foe}（${el}）　${c.name}${adv>1?'・五行克制':''}`;
   for(let n=0;n<16&&hp>0&&me>0;n++){
     const ult=qi>=100, path=genPath(ult?3:1), sk=SK[path[0]];
@@ -260,7 +261,50 @@ async function fight(q){
   setTimeout(()=>{if(!playing)$('stage').classList.remove('war')},3500);
   return win;
 }
-$('bPlay').onclick=()=>fight();
+
+/* 開戰前先掃手中的實體卡：掃到後卡片由上方降臨戰場，才開始對戰（未開相機則沿用已選角色） */
+function grab(){
+  const v=$('cam'),B=$('stage').getBoundingClientRect(),R=$('guide').getBoundingClientRect(),k=Math.max(B.width/v.videoWidth,B.height/v.videoHeight);
+  const c=document.createElement('canvas');c.width=300;c.height=400;
+  c.getContext('2d').drawImage(v,(v.videoWidth-R.width/k)/2,(v.videoHeight-R.height/k)/2,R.width/k,R.height/k,0,0,300,400);
+  return feat(c);
+}
+function match(sh){
+  let best=-1,top=0;
+  cards.forEach((d,i)=>{if(!d.cv)return;d.f=d.f||feat(d.cv);let s=sim(sh,d.f);if(save.bind[i])s=Math.max(s,sim(sh,save.bind[i]));if(s>top){top=s;best=i}});
+  return {best,top};
+}
+let scanning=false;
+async function ready(){
+  if(!camOn)return true;
+  if(scanning){scanning=false;return false}
+  scanning=true;$('stage').classList.remove('war');
+  say('請把手中的實體卡放進虛線框，掃到後卡片會降臨戰場（再按一次取消）');
+  let prev=-1,hit=-1;const t0=performance.now();
+  while(scanning&&camOn&&performance.now()-t0<25000){
+    await new Promise(r=>setTimeout(r,500));if(!scanning||!camOn||!$('cam').videoWidth)continue;
+    const {best,top}=match(grab());
+    if(top>.7&&best===prev){hit=best;break}
+    prev=top>.7?best:-1;
+  }
+  const timeout=scanning&&camOn;scanning=false;
+  if(hit<0){say(timeout?'掃不到卡片，請讓卡片填滿虛線框，或到卡冊選角色後按「綁定」。':'已取消。');return false}
+  if(save.own[hit])sel=hit;else get(hit);
+  const c=cards[hit],d=$('drop'),H=$('stage').clientHeight;
+  say(`掃到「${c.name}」！降臨戰場…`);
+  d.src=c.img;d.style.display='block';
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();tone(523);setTimeout(()=>tone(784),500)}catch(e){}
+  await d.animate([
+    {transform:`translate(-50%,${-H}px) rotate(-30deg) scale(1.8)`,opacity:0,filter:'drop-shadow(0 0 30px #ffd45a) brightness(2.2)',offset:0},
+    {opacity:1,offset:.25},
+    {transform:'translate(-50%,0) rotate(4deg) scale(1.05,.95)',filter:'drop-shadow(0 0 20px #ffd45a) brightness(1.5)',offset:.85},
+    {transform:'translate(-50%,0) rotate(0) scale(1)',opacity:1,filter:'drop-shadow(0 0 6px #ffd45a) brightness(1)',offset:1}
+  ],{duration:1300,easing:'cubic-bezier(.25,.7,.3,1)',fill:'forwards'}).finished;
+  fx('✨ 降臨 ✨','ult',700);
+  await new Promise(r=>setTimeout(r,500));
+  return true;
+}
+$('bPlay').onclick=async()=>{if(playing)return;if(await ready())fight()};
 
 /* 劇本：固定讀取同資料夾的 story.md */
 const STORY='story.md';
@@ -316,9 +360,9 @@ function read(c,end){
   }else{
     lines(end?c.after:c.before);
     if(!end)add('button',`⚔️ 迎戰 ${c.face} ${c.foe}（${c.el}）`,async()=>{
-      if(playing)return;g.hidden=true;if(sel<0||!save.own[sel])return say('請先抽卡。');
+      if(playing)return;g.hidden=true;if(!camOn&&(sel<0||!save.own[sel]))return say('請先抽卡。');
       const first=!save.done[c.id];
-      if(await fight(c)){
+      if(await ready()&&await fight(c)){
         save.done[c.id]=1;save.quest='';
         if(first){save.gem+=c.reward;say(`任務完成！獎勵 💎${c.reward}`)}
         store();status();setTimeout(()=>read(c,true),2500);
