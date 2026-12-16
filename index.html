@@ -185,7 +185,8 @@ function feat(src){
 }
 const sim=(a,b)=>a.emb&&b.emb?.6*dot(a.emb,b.emb)+.4*dot(a.color,b.color):dot(a.color,b.color);
 $('bCam').onclick=async()=>{
-  try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});$('cam').srcObject=s;await $('cam').play();camOn=true;say('相機已開，模型載入中…')}
+  if(camOn){const v=$('cam');(v.srcObject?v.srcObject.getTracks():[]).forEach(t=>t.stop());v.srcObject=null;camOn=false;calS=null;gprev=null;$('bCam').textContent='📷 相機';return say('相機已關閉，仍可用手指滑動遊玩。')}
+  try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});$('cam').srcObject=s;await $('cam').play();camOn=true;$('bCam').textContent='📷 關閉相機';say('相機已開，模型載入中…')}
   catch(e){return say('相機無法啟動，請用 HTTPS 開啟並允許相機。仍可用手指滑動遊玩。')}
   try{model=model||await mobilenet.load({version:2,alpha:.5});cards.forEach(c=>c.f=null);say('可以掃卡了，讓卡片填滿虛線框。')}
   catch(e){say('模型載入失敗，改用顏色比對。')}
