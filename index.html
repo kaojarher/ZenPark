@@ -56,6 +56,7 @@ label{display:inline-flex;align-items:center;padding:0 12px;margin:4px}
 #grow p{margin:8px 0}#grow button{padding:0 12px;margin:3px}button:disabled{opacity:.4}textarea{width:100%;height:70px}
 #story p{line-height:1.8;white-space:pre-wrap}#story button,#story label{margin:4px;padding:0 12px}#story img{width:44px;vertical-align:middle;margin-right:8px;border-radius:6px}
 #vfx{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
+#qd{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.war #qd{display:none}
 #drop{position:absolute;left:50%;bottom:3%;height:26%;border-radius:10px;display:none;pointer-events:none;z-index:3}
 #foeBox,#heroBox{position:absolute;left:50%;transform:translateX(-50%);pointer-events:none;display:none}
 .war #foeBox,.war #heroBox{display:block}
@@ -69,7 +70,7 @@ label{display:inline-flex;align-items:center;padding:0 12px;margin:4px}
 </style></head><body>
 <div id="app">
 <header><span id="foe">妖獸未現身</span><div class="bar"><i id="hp"></i></div><div class="bar"><i id="me" style="background:#4fbf8b"></i></div><div class="bar"><i id="qi"></i></div></header>
-<div id="stage"><video id="cam" playsinline muted></video><div id="guide"></div><div id="foeBox"><span></span></div><img id="heroBox" alt=""><img id="drop" alt=""><canvas id="lane" width="300" height="300"></canvas><div id="fx">⚔️ 仙俠卡牌錄</div><canvas id="vfx" ></canvas></div>
+<div id="stage"><video id="cam" playsinline muted></video><div id="guide"></div><div id="foeBox"><span></span></div><img id="heroBox" alt=""><img id="drop" alt=""><canvas id="qd"></canvas><canvas id="lane" width="300" height="300"></canvas><div id="fx">⚔️ 仙俠卡牌錄</div><canvas id="vfx" ></canvas></div>
 <div id="panel"><p id="msg">先抽卡，再出戰。依畫面九宮格的箭頭方向滑動卡片（或手指）出招。</p>
 <nav><button id="bCoin">🪙 抽卡</button><button id="bCam">📷 相機</button><button id="bScan">🔍 掃卡</button><button id="bBind">🔗 綁定</button><button id="bBook">📜 卡冊</button><button id="bGrow">🧘 修煉</button><button id="bStory">📖 任務</button><button id="bCalib">🧭 校正</button><button id="bPlay" style="grid-column:1/-1;background:var(--red);color:#fff">⚔️ 出戰降妖</button></nav></div>
 </div>
@@ -180,16 +181,18 @@ const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
 /* 特徵：對光線、白平衡、對比、卡片邊框多寡都不敏感
    gray ＝ 灰階結構（正規化互相關）；color ＝ 各色頻道分別正規化；emb ＝ MobileNet 嵌入（模型載入後才有）
    每張圖取多種裁切比例（1 / .9 / .8），比對時取最像的組合，容許卡片在畫面中較大或較小 */
-function crop(src,w,h,sc){
+function crop(src,w,h,sc){      // sc 可為數字，或 [橫向比例, 直向比例]（容許圖片被拉長變形）
+  const [ax,ay]=Array.isArray(sc)?sc:[sc,sc];
   const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.imageSmoothingQuality='high';
-  const sw=src.width,sh=src.height;x.drawImage(src,sw*(1-sc)/2,sh*(1-sc)/2,sw*sc,sh*sc,0,0,w,h);return c;
+  const sw=src.width,sh=src.height;x.drawImage(src,sw*(1-ax)/2,sh*(1-ay)/2,sw*ax,sh*ay,0,0,w,h);return c;
 }
 function vec(src,sc){
   const big=crop(src,48,64,sc),c=crop(big,12,16,1),d=c.getContext('2d').getImageData(0,0,12,16).data,gr=[],ch=[[],[],[]];
   for(let i=0;i<192;i++){const r=d[i*4],g=d[i*4+1],b=d[i*4+2];gr.push(.3*r+.59*g+.11*b);ch[0].push(r);ch[1].push(g);ch[2].push(b)}
   return {gray:unit(gr),color:unit([...unit(ch[0]),...unit(ch[1]),...unit(ch[2])])};
 }
-function feat(src,scales=[1,.9,.8]){
+const SCALES=[[1,1],[.9,.9],[.8,.8],[1,.86],[.86,1],[.92,.78],[.78,.92]];
+function feat(src,scales=SCALES){
   let emb=null;
   if(model){const t=tf.tidy(()=>model.infer(crop(src,224,224,.94),true));emb=unit([...t.dataSync()]);t.dispose()}
   return {v:scales.map(sc=>vec(src,sc)),emb};
@@ -214,7 +217,7 @@ function match(q){
   const o=sc.map((v,k)=>[v,idx[k]]).sort((a,b)=>b[0]-a[0]);
   return {best:o[0][1],z:o[0][0],gap:o[0][0]-o[1][0],second:o[1][1],raw:P[o[0][1]]};
 }
-const OKZ=2.5,OKGAP=.25;            // 通過門檻：最高分需明顯突出
+const OKZ=2.6,OKGAP=.3;            // 通過門檻：最高分需明顯突出
 const confident=m=>m.z>=OKZ&&m.gap>=OKGAP;
 $('bCam').onclick=async()=>{
   if(camOn){const v=$('cam');(v.srcObject?v.srcObject.getTracks():[]).forEach(t=>t.stop());v.srcObject=null;camOn=false;calS=null;gprev=null;$('bCam').textContent='📷 相機';return say('相機已關閉，仍可用手指滑動遊玩。')}
@@ -225,10 +228,10 @@ $('bCam').onclick=async()=>{
 };
 $('bScan').onclick=()=>{
   if(!camOn||playing)return say('請先開相機。');
-  shot=grab();const m=match(shot),r=m.raw;
-  const info=`（突出度 ${m.z.toFixed(1)}／領先 ${m.gap.toFixed(1)}；結構 ${Math.round(r.g*100)}% 色彩 ${Math.round(r.c*100)}%${r.e==null?'':' 特徵 '+Math.round(r.e*100)+'%'}）`;
+  const m=seeCard(),r=m.raw;shot=m.f;
+  const info=`（${m.quad?'已偵測卡片外形':'未偵測到外形，改用虛線框'}；突出度 ${m.z.toFixed(1)}／領先 ${m.gap.toFixed(1)}）`;
   if(confident(m)){const best=m.best;if(save.own[best]){sel=best;hero()}else get(best);say(`辨識為「${cards[best].name}」${info}。認錯可到卡冊選正確角色再按綁定。`)}
-  else say(`認不出這張卡${info}。最像「${cards[m.best].name}」，請對準讓卡片填滿虛線框、避免反光；或在卡冊選角色再按「綁定」。`);
+  else say(`認不出這張卡${info}。最像「${cards[m.best].name}」，可在卡冊選角色再按「綁定」。`);
 };
 $('bBind').onclick=()=>{
   if(!shot||sel<0)return say('請先掃卡，並在卡冊選角色。');
@@ -297,18 +300,187 @@ function grab(){
   c.getContext('2d').drawImage(v,(v.videoWidth-R.width/k)/2,(v.videoHeight-R.height/k)/2,R.width/k,R.height/k,0,0,300,400);
   return feat(c);
 }
+/* ---------- 自動偵測卡片（四邊形／梯形）並做透視校正 ---------- */
+const fcv=document.createElement('canvas'),fcx=fcv.getContext('2d',{willReadFrequently:true});
+function frame(){
+  const v=$('cam'),k=640/Math.max(v.videoWidth,v.videoHeight);
+  fcv.width=Math.round(v.videoWidth*k);fcv.height=Math.round(v.videoHeight*k);fcx.drawImage(v,0,0,fcv.width,fcv.height);return fcv;
+}
+const area2=p=>{let a=0;for(let i=0;i<p.length;i++){const q=p[(i+1)%p.length];a+=p[i][0]*q[1]-q[0]*p[i][1]}return Math.abs(a)/2};
+function hull(pts){
+  pts.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const lo=[],up=[];
+  for(const p of pts){while(lo.length>1&&cr(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}
+  for(let i=pts.length-1;i>=0;i--){const p=pts[i];while(up.length>1&&cr(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p)}
+  lo.pop();up.pop();return lo.concat(up);
+}
+function toQuad(h){            // 依序移除貢獻最小的頂點，直到剩四個
+  const p=h.slice();
+  while(p.length>4){let mi=0,ma=1e18;
+    for(let i=0;i<p.length;i++){const a=p[(i+p.length-1)%p.length],b=p[i],c=p[(i+1)%p.length],ar=Math.abs((b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]))/2;if(ar<ma){ma=ar;mi=i}}
+    p.splice(mi,1)}
+  return p;
+}
+function orient(q){            // 排成 左上、右上、右下、左下，並讓長邊朝上下（直立卡片）
+  const cx=q.reduce((s,p)=>s+p[0],0)/4,cy=q.reduce((s,p)=>s+p[1],0)/4;
+  q=q.slice().sort((a,b)=>Math.atan2(a[1]-cy,a[0]-cx)-Math.atan2(b[1]-cy,b[0]-cx));
+  let t=0;q.forEach((p,i)=>{if(p[0]+p[1]<q[t][0]+q[t][1])t=i});q=[...q.slice(t),...q.slice(0,t)];
+  const L=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  if(L(q[0],q[1])+L(q[2],q[3])>(L(q[1],q[2])+L(q[3],q[0]))*1.1)q=[q[1],q[2],q[3],q[0]];
+  return q;
+}
+function findCard(fc){          // 回傳 fc 座標系的四角 [左上,右上,右下,左下]，找不到回傳 null
+  const sc=160/Math.max(fc.width,fc.height),W=Math.round(fc.width*sc),H=Math.round(fc.height*sc);
+  const dc=document.createElement('canvas');dc.width=W;dc.height=H;const dg=dc.getContext('2d',{willReadFrequently:true});dg.drawImage(fc,0,0,W,H);
+  const d=dg.getImageData(0,0,W,H).data,g=new Float32Array(W*H),m=new Float32Array(W*H);
+  for(let i=0;i<W*H;i++)g[i]=.3*d[i*4]+.59*d[i*4+1]+.11*d[i*4+2];
+  let sum=0,sq=0;
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x,
+    gx=g[i-W+1]+2*g[i+1]+g[i+W+1]-g[i-W-1]-2*g[i-1]-g[i+W-1],gy=g[i+W-1]+2*g[i+W]+g[i+W+1]-g[i-W-1]-2*g[i-W]-g[i-W+1],v=Math.abs(gx)+Math.abs(gy);
+    m[i]=v;sum+=v;sq+=v*v}
+  const n=(W-2)*(H-2),mu=sum/n,sd=Math.sqrt(Math.max(0,sq/n-mu*mu)),T=Math.max(60,mu+.9*sd);
+  let e=new Uint8Array(W*H);for(let i=0;i<W*H;i++)e[i]=m[i]>T?1:0;
+  const e2=new Uint8Array(W*H);                       // 方案 B：膨脹一圈，補起斷裂的邊
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;if(e[i]||e[i-1]||e[i+1]||e[i-W]||e[i+W]||e[i-W-1]||e[i-W+1]||e[i+W-1]||e[i+W+1])e2[i]=1}
+  const dn=new Uint8Array(W*H),R=3;                   // 方案 A：邊緣密集的區塊（卡片畫面細節多，桌面紋路稀疏）
+  {const I=new Int32Array((W+1)*(H+1));
+   for(let y=0;y<H;y++)for(let x=0;x<W;x++)I[(y+1)*(W+1)+x+1]=e[y*W+x]+I[y*(W+1)+x+1]+I[(y+1)*(W+1)+x]-I[y*(W+1)+x];
+   for(let y=R;y<H-R;y++)for(let x=R;x<W-R;x++){const t=I[(y+R+1)*(W+1)+x+R+1]-I[(y-R)*(W+1)+x+R+1]-I[(y+R+1)*(W+1)+x-R]+I[(y-R)*(W+1)+x-R];if(t>=11)dn[y*W+x]=1}}
+  const open=(m,r)=>{                              // 開運算：去掉比 2r+1 細的線條（桌面紋路、手指細邊）
+    const t=new Uint8Array(W*H),o=new Uint8Array(W*H),u=new Uint8Array(W*H);
+    for(let y=0;y<H;y++)for(let x=r;x<W-r;x++){let k=1;for(let d=-r;d<=r;d++)if(!m[y*W+x+d]){k=0;break}t[y*W+x]=k}
+    for(let y=r;y<H-r;y++)for(let x=0;x<W;x++){let k=1;for(let d=-r;d<=r;d++)if(!t[(y+d)*W+x]){k=0;break}o[y*W+x]=k}
+    for(let y=0;y<H;y++)for(let x=r;x<W-r;x++){let k=0;for(let d=-r;d<=r;d++)if(o[y*W+x+d]){k=1;break}t[y*W+x]=k}
+    for(let y=r;y<H-r;y++)for(let x=0;x<W;x++){let k=0;for(let d=-r;d<=r;d++)if(t[(y+d)*W+x]){k=1;break}u[y*W+x]=k}
+    return u;
+  };
+  const find=mask=>{
+    const lab=new Uint8Array(W*H);let best=null,bs=0;
+    for(let i0=0;i0<W*H;i0++){
+      if(!mask[i0]||lab[i0])continue;
+      const st=[i0],pts=[];lab[i0]=1;
+      while(st.length){const i=st.pop();pts.push([i%W,i/W|0]);
+        for(const j of [i-1,i+1,i-W,i+W])if(j>=0&&j<W*H&&mask[j]&&!lab[j]&&Math.abs((j%W)-(i%W))<2){lab[j]=1;st.push(j)}}
+      if(pts.length<W*H*.005)continue;
+      const h=hull(pts);if(h.length<4)continue;
+      const q=toQuad(h),qa=area2(q),ha=area2(h),fa=qa/(W*H);
+      if(fa<.03||fa>.97||qa/ha<.86)continue;                        // 要夠大、夠像四邊形
+      let okAng=true;
+      for(let i=0;i<4;i++){const a=q[(i+3)%4],b=q[i],c=q[(i+1)%4],u=[a[0]-b[0],a[1]-b[1]],w=[c[0]-b[0],c[1]-b[1]],
+        ang=Math.acos((u[0]*w[0]+u[1]*w[1])/((Math.hypot(...u)*Math.hypot(...w))||1))*57.3;if(ang<45||ang>135)okAng=false}
+      if(!okAng)continue;
+      const o=orient(q),L=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),wd=(L(o[0],o[1])+L(o[3],o[2]))/2,ht=(L(o[1],o[2])+L(o[0],o[3]))/2,r=Math.min(wd,ht)/Math.max(wd,ht);
+      if(r<.35)continue;                                             // 比例極端（細長）不是卡片
+      const score=qa*(qa/ha);if(score>bs){bs=score;best=o}
+    }
+    return best;
+  };
+  const smp=(x,y)=>{x=Math.min(W-1.01,Math.max(0,x));y=Math.min(H-1.01,Math.max(0,y));const x0=x|0,y0=y|0,ax=x-x0,ay=y-y0,i=y0*W+x0;
+    return (g[i]*(1-ax)+g[i+1]*ax)*(1-ay)+(g[i+W]*(1-ax)+g[i+W+1]*ax)*ay};
+  const refine=(q,rf)=>{            // 沿每條邊的法線找最強的明暗交界，再用穩健直線擬合，交點即為精確四角
+    const lines=[];
+    for(let i=0;i<4;i++){
+      const a=q[i],b=q[(i+1)%4],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1,nx=dy/len,ny=-dx/len,R=Math.max(3,Math.round(len*rf)),pts=[];
+      for(let k=0;k<=16;k++){
+        const t=.12+.76*k/16,px=a[0]+dx*t,py=a[1]+dy*t;let bo=0,bv=-1;
+        for(let o=-R;o<=R;o+=.5){const v=Math.abs(smp(px+nx*(o+1.5),py+ny*(o+1.5))-smp(px+nx*(o-1.5),py+ny*(o-1.5)));if(v>bv){bv=v;bo=o}}
+        pts.push([t,bo]);
+      }
+      let use=pts,c0=0,c1=0;
+      for(let it=0;it<4;it++){
+        const n=use.length,mt=use.reduce((s,p)=>s+p[0],0)/n,mo=use.reduce((s,p)=>s+p[1],0)/n;
+        let sxy=0,sxx=0;use.forEach(p=>{sxy+=(p[0]-mt)*(p[1]-mo);sxx+=(p[0]-mt)**2});
+        c1=sxx?sxy/sxx:0;c0=mo-c1*mt;
+        const keep=pts.filter(p=>Math.abs(p[1]-(c0+c1*p[0]))<1.5);if(keep.length<6)break;use=keep;
+      }
+      lines.push([[a[0]+nx*c0,a[1]+ny*c0],[b[0]+nx*(c0+c1),b[1]+ny*(c0+c1)]]);
+    }
+    const X=(l1,l2)=>{const [p1,p2]=l1,[p3,p4]=l2,d=(p1[0]-p2[0])*(p3[1]-p4[1])-(p1[1]-p2[1])*(p3[0]-p4[0]);if(Math.abs(d)<1e-6)return null;
+      const a=p1[0]*p2[1]-p1[1]*p2[0],b=p3[0]*p4[1]-p3[1]*p4[0];return [(a*(p3[0]-p4[0])-(p1[0]-p2[0])*b)/d,(a*(p3[1]-p4[1])-(p1[1]-p2[1])*b)/d]};
+    const out=[0,1,2,3].map(i=>X(lines[(i+3)%4],lines[i]));
+    if(out.some(p=>!p||p[0]<-W*.1||p[0]>W*1.1||p[1]<-H*.1||p[1]>H*1.1))return q;
+    const r=area2(out)/area2(q);return r>.6&&r<1.8?out:q;
+  };
+  let best=find(open(dn,2))||find(e2);
+  if(best){
+    best=refine(best,.2);best=refine(best,.08);
+    const L=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),wd=(L(best[0],best[1])+L(best[3],best[2]))/2,ht=(L(best[1],best[2])+L(best[0],best[3]))/2,r=wd/ht;
+    if(!(r>.45&&r<1.05)||area2(best)<W*H*.025)best=null;       // 精修後比例不像卡片就放棄
+  }
+
+  return best&&best.map(p=>[p[0]/sc,p[1]/sc]);
+}
+function homog(dst,src){        // 求把 dst 四點對應到 src 四點的透視矩陣
+  const A=[],B=[];
+  for(let i=0;i<4;i++){const [u,v]=dst[i],[x,y]=src[i];A.push([u,v,1,0,0,0,-u*x,-v*x]);B.push(x);A.push([0,0,0,u,v,1,-u*y,-v*y]);B.push(y)}
+  for(let i=0;i<8;i++){let m=i;for(let r=i+1;r<8;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[B[i],B[m]]=[B[m],B[i]];
+    for(let r=i+1;r<8;r++){const f=A[r][i]/(A[i][i]||1e-9);for(let c=i;c<8;c++)A[r][c]-=f*A[i][c];B[r]-=f*B[i]}}
+  const h=Array(8);for(let i=7;i>=0;i--){let t=B[i];for(let c=i+1;c<8;c++)t-=A[i][c]*h[c];h[i]=t/(A[i][i]||1e-9)}
+  return h;
+}
+function warp(src,quad,W=240,H=320){   // 梯形 → 正面矩形（修正透視與拉伸）
+  const h=homog([[0,0],[W,0],[W,H],[0,H]],quad),sw=src.width,sh=src.height,sd=src.getContext('2d').getImageData(0,0,sw,sh).data;
+  const out=document.createElement('canvas');out.width=W;out.height=H;const og=out.getContext('2d'),od=og.createImageData(W,H);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const dn=h[6]*x+h[7]*y+1,fx=(h[0]*x+h[1]*y+h[2])/dn,fy=(h[3]*x+h[4]*y+h[5])/dn,x0=Math.floor(fx),y0=Math.floor(fy),o=(y*W+x)*4;
+    if(x0<0||y0<0||x0>=sw-1||y0>=sh-1){od.data[o+3]=255;continue}
+    const ax=fx-x0,ay=fy-y0,i=(y0*sw+x0)*4;
+    for(let c=0;c<3;c++)od.data[o+c]=(sd[i+c]*(1-ax)+sd[i+4+c]*ax)*(1-ay)+(sd[i+sw*4+c]*(1-ax)+sd[i+sw*4+4+c]*ax)*ay;
+    od.data[o+3]=255;
+  }
+  og.putImageData(od,0,0);return out;
+}
+const rot180=c=>{const o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.translate(c.width,c.height);g.rotate(Math.PI);g.drawImage(c,0,0);return o};
+function guideCrop(fc){
+  const B=$('stage').getBoundingClientRect(),R=$('guide').getBoundingClientRect(),k=Math.max(B.width/fc.width,B.height/fc.height);
+  const c=document.createElement('canvas');c.width=240;c.height=320;
+  c.getContext('2d').drawImage(fc,(fc.width-R.width/k)/2,(fc.height-R.height/k)/2,R.width/k,R.height/k,0,0,240,320);return c;
+}
+function drawQuad(q,fc){
+  const c=$('qd'),B=$('stage').getBoundingClientRect();c.width=B.width;c.height=B.height;const g=c.getContext('2d');
+  if(!q)return;const k=Math.max(B.width/fc.width,B.height/fc.height),P=p=>[(p[0]-fc.width/2)*k+B.width/2,(p[1]-fc.height/2)*k+B.height/2];
+  g.strokeStyle='#63f0d0';g.lineWidth=4;g.shadowColor='#63f0d0';g.shadowBlur=12;g.beginPath();
+  q.forEach((p,i)=>{const [x,y]=P(p);i?g.lineTo(x,y):g.moveTo(x,y)});g.closePath();g.stroke();
+}
+/* 看一眼畫面：自動找卡片 → 透視校正 → 比對（卡片上下顛倒也能認）。找不到卡片外形時，退回用虛線框裁切 */
+function seeCard(){
+  const fc=frame(),quad=findCard(fc);drawQuad(quad,fc);
+  const cands=[];
+  if(quad){const w=warp(fc,quad);cands.push(w,rot180(w))}
+  let best=null;
+  const run=cs=>cs.forEach(cv=>{const f=feat(cv),m=match(f);m.f=f;if(!best||m.z>best.z)best=m});
+  run(cands);
+  if(!best||!confident(best))run([guideCrop(fc)]);
+  best.quad=quad;return best;
+}
+let armed=true,cool=0,gone=9,busy=false;
+const panelsOpen=()=>!$('album').hidden||!$('grow').hidden||!$('story').hidden;
+async function startBattle(){if(playing)return false;if(await ready()){armed=false;gone=0;await fight();return true}return false}
+setInterval(()=>{                    // 相機開啟、閒置時自動偵測卡片，偵測到就直接掃描並開戰
+  if(!camOn||playing||scanning||calS||busy||panelsOpen()||!$('cam').videoWidth)return;
+  busy=true;let hold=false;
+  try{
+    const fc=frame(),q=findCard(fc);drawQuad(q,fc);
+    if(!q){if(++gone>=4)armed=true}
+    else{
+      gone=0;
+      if(armed&&performance.now()>cool){hold=true;startBattle().then(ok=>{if(!ok)cool=performance.now()+4000}).finally(()=>{busy=false})}
+    }
+  }catch(e){}
+  if(!hold)busy=false;
+},500);
 let scanning=false;
 async function ready(){
   if(!camOn)return true;
   if(scanning){scanning=false;return false}
   scanning=true;$('stage').classList.remove('war');
-  say('請把手中的實體卡放進虛線框，掃到後卡片會降臨戰場（再按一次取消）');
-  let prev=-1,hit=-1;const t0=performance.now();
+  say('請把實體卡放在相機前（桌上斜放也可以），偵測到卡片外形就會自動掃描（再按一次取消）');
+  let prev=-1,hit=-1,streak=0;const t0=performance.now();
   while(scanning&&camOn&&performance.now()-t0<25000){
     await new Promise(r=>setTimeout(r,500));if(!scanning||!camOn||!$('cam').videoWidth)continue;
-    const m=match(grab());
-    say(`掃描中…最像「${cards[m.best].name}」（突出度 ${m.z.toFixed(1)}）`);
-    if(confident(m)&&m.best===prev){hit=m.best;break}
+    const m=seeCard();
+    say(`${m.quad?'偵測到卡片':'請把卡片放進畫面'}…最像「${cards[m.best].name}」（突出度 ${m.z.toFixed(1)}）`);
+    if(confident(m)&&m.best===prev){if(++streak>=2){hit=m.best;break}}else streak=0;
     prev=confident(m)?m.best:-1;
   }
   const timeout=scanning&&camOn;scanning=false;
@@ -328,7 +500,7 @@ async function ready(){
   await new Promise(r=>setTimeout(r,500));
   return true;
 }
-$('bPlay').onclick=async()=>{if(playing)return;if(await ready())fight()};
+$('bPlay').onclick=async()=>{if(playing)return;if(!await startBattle())cool=performance.now()+4000};
 
 /* 劇本：固定讀取同資料夾的 story.md */
 const STORY='story.md';
