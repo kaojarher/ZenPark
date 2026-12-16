@@ -60,7 +60,7 @@ label{display:inline-flex;align-items:center;padding:0 12px;margin:4px}
 .war #foeBox,.war #heroBox{display:block}
 #foeBox{top:8%;font-size:min(26vw,16vh,130px);line-height:1.2;filter:drop-shadow(0 8px 10px #000)}
 #heroBox{bottom:3%;height:26%;border-radius:10px}
-#lane{position:absolute;left:50%;top:41%;transform:translateX(-50%);width:min(94cqw,24cqh*4.286);aspect-ratio:30/7;pointer-events:none;display:none}
+#lane{position:absolute;left:50%;top:41%;transform:translateX(-50%);width:min(94cqw,30cqh);aspect-ratio:1;pointer-events:none;display:none}
 .war #lane{display:block}
 .war #fx{top:30%;bottom:auto;height:11%;font-size:clamp(16px,5vw,26px)}.war #fx.ult{background:none}
 #foeBox span{display:block}.hit{animation:hit .5s}#foeBox.dead span{opacity:0;transform:scale(.3) rotate(40deg);transition:.8s}
@@ -68,8 +68,8 @@ label{display:inline-flex;align-items:center;padding:0 12px;margin:4px}
 </style></head><body>
 <div id="app">
 <header><span id="foe">妖獸未現身</span><div class="bar"><i id="hp"></i></div><div class="bar"><i id="me" style="background:#4fbf8b"></i></div><div class="bar"><i id="qi"></i></div></header>
-<div id="stage"><video id="cam" playsinline muted></video><div id="guide"></div><div id="foeBox"><span></span></div><img id="heroBox" alt=""><canvas id="lane" width="600" height="140"></canvas><div id="fx">⚔️ 仙俠卡牌錄</div><canvas id="vfx" ></canvas></div>
-<div id="panel"><p id="msg">先抽卡，再出戰。沿著畫面軌道滑動卡片（或手指）出招。</p>
+<div id="stage"><video id="cam" playsinline muted></video><div id="guide"></div><div id="foeBox"><span></span></div><img id="heroBox" alt=""><canvas id="lane" width="300" height="300"></canvas><div id="fx">⚔️ 仙俠卡牌錄</div><canvas id="vfx" ></canvas></div>
+<div id="panel"><p id="msg">先抽卡，再出戰。依畫面九宮格的箭頭方向滑動卡片（或手指）出招。</p>
 <nav><button id="bCoin">🪙 抽卡</button><button id="bCam">📷 相機</button><button id="bScan">🔍 掃卡</button><button id="bBind">🔗 綁定</button><button id="bBook">📜 卡冊</button><button id="bGrow">🧘 修煉</button><button id="bStory">📖 任務</button><button id="bCalib">🧭 校正</button><button id="bPlay" style="grid-column:1/-1;background:var(--red);color:#fff">⚔️ 出戰降妖</button></nav></div>
 </div>
 <div id="grow" hidden></div><div id="story" hidden></div>
@@ -232,24 +232,23 @@ let ac;
 function tone(f){const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.connect(g);g.connect(ac.destination);o.frequency.value=f;g.gain.setValueAtTime(.2,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+.35);o.start();o.stop(ac.currentTime+.35)}
 async function fight(q){
   if(playing)return;if(sel<0||!save.own[sel])return say('請先抽卡。');
-  cur.x=cur.y=.5;trail.length=0;combo=0;playing=true;$('guide').hidden=true;ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();
+  pos={c:1,r:1};lastDir=null;trail.length=0;combo=0;playing=true;$('guide').hidden=true;ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();
   const c=cards[sel], boss=!q&&save.stage%5===0, [face,foe,el]=q?[q.face,q.foe,q.el]:[['🐺','噬月狼妖','木'],['🐍','寒潭蛇魅','水'],['🦂','赤焰蠍王','火'],['🗿','鎮山石魔','土'],['🦅','鐵翼妖鵰','金']][Math.random()*5|0];
   const adv=beats[c.el]===el?1.5:1;const max=q?q.hp:Math.round(80*(1+.2*(save.stage-1))*(boss?1.5:1)),full=100+(plv()-1)*5;let hp=max,me=full,qi=0;
   const bars=()=>{$('hp').style.width=Math.max(hp,0)/max*100+'%';$('me').style.width=Math.max(me,0)/full*100+'%';$('qi').style.width=Math.min(qi,100)+'%'};
   $('foeBox').firstChild.textContent=face;$('foeBox').className='';$('heroBox').src=c.img;$('stage').classList.add('war');
   bars();$('foe').textContent=`${q?q.title:`第 ${save.stage} 關${boss?'首領':''}`} ${face} ${foe}（${el}）　${c.name}${adv>1?'・五行克制':''}`;
   for(let n=0;n<16&&hp>0&&me>0;n++){
-    const ult=qi>=100, sk=SK[Math.random()*4|0], mirror=cur.x>=.5;
-    const path=sk[2].map(p=>[mirror?1-p[0]:p[0],p[1]]);
-    say(ult?'靈力圓滿！來回快速揮動卡片，施放萬劍歸宗':`沿著軌道滑動：${sk[0]}`);
-    const f=await attempt(path,ult,ult?3200:3200,ult?'萬劍歸宗':sk[0]);
-    if(f>=.5||f===1){
-      const full=f===1;combo=full?combo+1:0;
-      const dmg=Math.round(pow(sel)/80*adv*(ult?3:1)*(full?1:.5)*(1+Math.min(combo,5)*.1));
+    const ult=qi>=100, path=genPath(ult?3:1), sk=SK[path[0]];
+    say(ult?`靈力圓滿！依序滑向 ${path.map(d=>ARW[d]).join(' ')}，施放萬劍歸宗`:`把卡片往 ${ARW[path[0]]} 滑動：${sk[0]}`);
+    const {f,sec}=await attempt(path,ult?6000:3000,ult?'萬劍歸宗':sk[0]);
+    if(f>=.5){
+      const full=f===1,fast=full&&sec<(ult?2.5:.9);combo=full?combo+1:0;
+      const dmg=Math.round(pow(sel)/80*adv*(ult?3:1)*(full?1:.5)*(fast?1.3:1)*(1+Math.min(combo,5)*.1));
       hp-=dmg;vfx(ult?['ult','D']:[sk[1]],'foeBox');if(ult)count('ult');qi=ult?0:qi+(full?25:10);tone(ult?988:660);
-      fx(`${ult?'萬劍歸宗':sk[0]}${full?'':'（未滿）'}　-${dmg}`,ult?'ult':'');
-    }else{combo=0;me-=Math.min(12+save.stage,35)*(boss?1.2:1);tone(160);vfx(['hurt'],'heroBox');fx('招式中斷，妖獸反擊！')}
-    bars();await new Promise(r=>setTimeout(r,650));
+      fx(`${ult?'萬劍歸宗':sk[0]}${fast?'・疾速':''}${full?'':'（未滿）'}　-${dmg}`,ult?'ult':'');
+    }else{combo=0;me-=Math.min(12+save.stage,35)*(boss?1.2:1);tone(160);vfx(['hurt'],'heroBox');fx('來不及出招，妖獸反擊！')}
+    bars();await new Promise(r=>setTimeout(r,500));
   }
   want=null;combo=0;
   playing=false;$('guide').hidden=false;
@@ -331,7 +330,7 @@ $('bStory').onclick=()=>{if(!playing)shelf()};
 
 /* 光流：估計兩張灰階畫面之間的整體位移 */
 function flow(a,b,W,H){
-  let sx=0,sy=0,n=0;const R=7,B=8;
+  let sx=0,sy=0,n=0;const R=8,B=8;
   for(let by=R;by<=H-B-R;by+=B)for(let bx=R;bx<=W-B-R;bx+=B){
     let s0=0;
     for(let y=0;y<B;y+=2)for(let x=0;x<B;x+=2){const i=(by+y)*W+bx+x;s0+=Math.abs(b[i]-a[i])}
@@ -346,97 +345,120 @@ function flow(a,b,W,H){
   }
   return n?{x:sx/n,y:sy/n,n}:{x:0,y:0,n:0};
 }
-/* 30cm × 7cm 軌道：游標位置 = 累積位移 × 校正比例，範圍 0～1 */
+/* 3×3 招式空間：每一招只判斷「方向」，且必須在九宮格內與上一招連貫
+   起點在正中央；位置在邊緣時，不可再往界外移動，只能換方向（例如先右 → 下一招只能上或下）。 */
 const clamp=v=>Math.min(1,Math.max(0,v));
-const dim=(a,w,h)=>a==='x'?w:h;
-function integrate(cal,cur,v,w,h){
-  cur.x=clamp(cur.x+cal.sx*v[cal.ax]/dim(cal.ax,w,h));
-  cur.y=clamp(cur.y+cal.sy*v[cal.ay]/dim(cal.ay,w,h));
+const DIRS={L:[-1,0],R:[1,0],U:[0,-1],D:[0,1]};
+const OPP={L:'R',R:'L',U:'D',D:'U'};
+const ARW={L:'⬅️',R:'➡️',U:'⬆️',D:'⬇️'};
+const GLY={L:'←',R:'→',U:'↑',D:'↓'};
+const SK={L:['橫掃千軍','L'],R:['御風劍氣','R'],U:['御劍飛天','U'],D:['九天落雷','D']};
+const inGrid=(c,r)=>c>=0&&c<3&&r>=0&&r<3;
+let pos={c:1,r:1}, lastDir=null;
+function genPath(n){          // 產生 n 招：每招都在九宮格內，且不立刻折返
+  let c=pos.c,r=pos.r,last=lastDir;const path=[];
+  for(let i=0;i<n;i++){
+    const all=Object.keys(DIRS).filter(d=>inGrid(c+DIRS[d][0],r+DIRS[d][1]));
+    const ok=all.filter(d=>d!==OPP[last]), pick=ok.length?ok:all;
+    const d=pick[Math.random()*pick.length|0];path.push(d);c+=DIRS[d][0];r+=DIRS[d][1];last=d;
+  }
+  return path;
 }
-function calStep(step,sum,cal){      // sum：該段揮動的累積位移（已除以畫面尺寸）
-  if(step===1){const ax=Math.abs(sum.x)>=Math.abs(sum.y)?'x':'y';if(Math.abs(sum[ax])<.08)return null;return {ax,sx:1/sum[ax]}}
-  const ay=cal.ax==='x'?'y':'x';if(Math.abs(sum[ay])<.05||Math.abs(sum[cal.ax])>Math.abs(sum[ay]))return null;
-  return {ay,sy:-1/sum[ay]};
-}
-/* 招式軌跡（由左往右；游標在右側時自動左右鏡射，讓招式首尾相連） */
-const SK=[['橫掃千軍','L',[[.1,.5],[.5,.5],[.9,.5]]],['御風劍氣','R',[[.1,.5],[.33,.12],[.67,.88],[.9,.5]]],
-  ['御劍飛天','U',[[.1,.88],[.5,.12],[.9,.88]]],['九天落雷','D',[[.1,.12],[.37,.88],[.63,.12],[.9,.88]]]];
-const near=(c,p)=>Math.abs(c.x-p[0])<.14&&Math.abs(c.y-p[1])<.38;
-
-const cur={x:.5,y:.5}, trail=[];
-let cal=save.cal||{ax:'x',sx:1/.7,ay:'y',sy:-1/.35}, want=null, combo=0, calS=null;
+/* 校正：cal.step = 卡片移動一格時，畫面位移佔畫面短邊(96px 縮圖)的比例；sx 為左右方向符號 */
+let cal=save.cal&&save.cal.step?save.cal:{step:.2,sx:1};
+const trail=[];
+let want=null, combo=0, calS=null;
 let gw=96,gh=72,gcv=document.createElement('canvas'),gx=gcv.getContext('2d',{willReadFrequently:true}),gprev=null,gt=0;
-function moved(dx){
-  trail.push([cur.x,cur.y]);if(trail.length>14)trail.shift();
-  if(!want)return;
-  if(want.ult){want.dist+=Math.abs(dx);if(want.dist>=2.4)fin(1);return}
-  while(want.i<want.path.length&&near(cur,want.path[want.i]))want.i++;
-  if(want.i>=want.path.length)fin(1);
+function stepDone(){         // 完成一招：位置前進一格
+  const w=want,d=w.path[w.i];pos.c+=DIRS[d][0];pos.r+=DIRS[d][1];lastDir=d;
+  trail.push([pos.c,pos.r]);if(trail.length>8)trail.shift();
+  w.i++;w.acc.x=w.acc.y=0;w.t1=w.t1||performance.now();
+  if(w.i>=w.path.length)fin(1);
 }
-function fin(f){if(!want)return;const w=want;want=null;clearTimeout(w.timer);w.ok(f)}
-function attempt(path,ult,ms,name){
+function gesture(dx,dy){      // dx,dy 以「格」為單位；只要主要方向正確即算完成
+  if(!want)return;const w=want,a=w.acc;a.x+=dx;a.y+=dy;w.idle=0;
+  if(!w.t1&&Math.hypot(a.x,a.y)>.08)w.t1=performance.now();
+  const [vx,vy]=DIRS[w.path[w.i]],p=a.x*vx+a.y*vy,q=Math.abs(a.x*vy-a.y*vx);
+  if(p>=.5&&p>=q*1.3)stepDone();
+  else if(Math.hypot(a.x,a.y)>.9){w.bad=performance.now();a.x=a.y=0;say(`方向不對，這一招要往 ${ARW[w.path[w.i]]}`)}
+}
+function fin(f){if(!want)return;const w=want;want=null;clearTimeout(w.timer);w.sec=w.t1?(performance.now()-w.t1)/1000:9;w.ok({f,sec:w.sec})}
+function attempt(path,ms,name){
   return new Promise(ok=>{
-    want={path,ult,name,i:0,dist:0,t0:performance.now(),ms,ok};
-    want.timer=setTimeout(()=>fin(ult?Math.min(.99,want.dist/2.4):want.i/path.length),ms);
+    want={path,name,i:0,t0:performance.now(),ms,ok,acc:{x:0,y:0},idle:0,start:{...pos}};
+    want.timer=setTimeout(()=>fin(want.i/path.length),ms);
   });
+}
+function onFlow(r){           // 相機光流（畫面像素）→ 格
+  if(!want)return;const u=96*cal.step;gesture(cal.sx*r.x/u,r.y/u);
 }
 function track(t){
   requestAnimationFrame(track);drawLane(t);
   const v=$('cam');if(!(playing||calS)||!v.videoWidth||t-gt<33)return;
-  gt=t;const portrait=v.videoHeight>v.videoWidth,w=portrait?72:96,h=portrait?96:72;
+  gt=t;const portrait=v.videoHeight>v.videoWidth,w=portrait?96:128,h=portrait?128:96;
   if(w!==gw){gw=w;gh=h;gprev=null}
   gcv.width=w;gcv.height=h;gx.drawImage(v,0,0,w,h);
   const d=gx.getImageData(0,0,w,h).data,f=new Uint8Array(w*h);
   for(let i=0;i<f.length;i++)f[i]=d[i*4+1];
   const r=gprev?flow(gprev,f,w,h):{n:0,x:0,y:0};gprev=f;
   if(calS){calibrate(r,w,h);return}
-  if(r.n<2||Math.hypot(r.x,r.y)<.3)return;
-  const ox=cur.x;integrate(cal,cur,r,w,h);moved(cur.x-ox);
+  if(r.n<2||Math.hypot(r.x,r.y)<.3){if(want&&++want.idle>9)want.acc.x=want.acc.y=0;return}
+  onFlow(r);
 }
 function calibrate(r,w,h){
   const moving=r.n>=2&&Math.hypot(r.x,r.y)>=.3;
-  if(moving){calS.sum.x+=r.x/w;calS.sum.y+=r.y/h;calS.idle=0;calS.go=true;return}
+  if(moving){calS.sum.x+=r.x/96;calS.sum.y+=r.y/96;calS.idle=0;calS.go=true;return}
   if(!calS.go||++calS.idle<10)return;
-  const res=calStep(calS.step,calS.sum,cal);calS.sum={x:0,y:0};calS.go=false;calS.idle=0;
-  if(!res)return say('幅度太小或方向不對，請再做一次。');
-  Object.assign(cal,res);
-  if(calS.step===1){calS.step=2;say('第 2 步：把卡片從最下方滑到最上方（約 7 公分）。')}
-  else{save.cal=cal;store();calS=null;say('校正完成！出戰時卡片的位置會同步到畫面軌道。')}
+  const sum=calS.sum;calS.sum={x:0,y:0};calS.go=false;calS.idle=0;
+  if(Math.abs(sum.x)<.15||Math.abs(sum.x)<Math.abs(sum.y))return say('移動幅度太小或不是橫向，請把卡片從最左格往右平順滑到最右格。');
+  cal={step:Math.min(.6,Math.max(.08,Math.abs(sum.x)/2)),sx:sum.x>0?1:-1};save.cal=cal;store();calS=null;
+  say('校正完成！每一招只要朝箭頭方向移動卡片約一格即可。');
 }
 $('bCalib').onclick=()=>{
   if(!camOn||playing)return say('請先開相機。');
-  cal={ax:'x',sx:1,ay:'y',sy:-1};calS={step:1,sum:{x:0,y:0},idle:0,go:false};
-  say('第 1 步：把卡片從軌道最左端平順滑到最右端（約 30 公分）。');
+  calS={sum:{x:0,y:0},idle:0,go:false};
+  say('把卡片從九宮格「最左格」往「右」平順滑到「最右格」（約兩格距離），系統會記住一格的幅度與左右方向。');
 };
-/* 軌道畫面 */
+/* 九宮格畫面 */
 function drawLane(t){
   const st=$('stage');if(!st.classList.contains('war'))return;
-  const c=$('lane'),g=c.getContext('2d'),W=600,H=140,P=16,X=x=>P+x*(W-2*P),Y=y=>P+y*(H-2*P);
-  g.clearRect(0,0,W,H);g.fillStyle='#0b2128cc';g.beginPath();g.roundRect(0,0,W,H,16);g.fill();
-  g.strokeStyle='#e8b84a';g.lineWidth=3;g.stroke();
-  if(want){
-    g.fillStyle='#f3ead2';g.font='bold 22px sans-serif';g.fillText((combo>1?`連擊 ×${combo}　`:'')+want.name,14,28);
-    if(want.ult){g.fillStyle='#e8b84a';g.fillRect(14,H-18,(W-28)*Math.min(want.dist/2.4,1),8)}
-    else{
-      g.setLineDash([10,8]);g.strokeStyle='#f3ead2aa';g.lineWidth=4;g.beginPath();
-      want.path.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[1])):g.moveTo(X(p[0]),Y(p[1])));g.stroke();g.setLineDash([]);
-      want.path.forEach((p,i)=>{
-        const on=i<want.i,next=i===want.i;
-        g.beginPath();g.arc(X(p[0]),Y(p[1]),next?15+3*Math.sin(t/110):11,0,7);
-        g.fillStyle=on?'#e8b84a':next?'#ff7a59':'#ffffff55';g.fill();
-      });
-    }
-    const left=Math.max(0,1-(t-want.t0)/want.ms);g.fillStyle='#c8423b';g.fillRect(0,H-6,W*left,6);
+  const c=$('lane'),g=c.getContext('2d'),W=300,P=12,cs=(W-2*P)/3,X=k=>P+(k+.5)*cs;
+  g.clearRect(0,0,W,W);g.fillStyle='#0b2128cc';g.beginPath();g.roundRect(0,0,W,W,16);g.fill();
+  g.strokeStyle=want&&performance.now()-(want.bad||-1e9)<400?'#ff4d4d':'#e8b84a';g.lineWidth=3;g.stroke();
+  for(let r=0;r<3;r++)for(let k=0;k<3;k++){
+    g.fillStyle='#ffffff14';g.strokeStyle='#e8b84a55';g.lineWidth=1.5;
+    g.beginPath();g.roundRect(P+k*cs+3,P+r*cs+3,cs-6,cs-6,8);g.fill();g.stroke();
   }
-  trail.forEach((p,i)=>{g.fillStyle=`rgba(99,240,208,${i/trail.length*.5})`;g.beginPath();g.arc(X(p[0]),Y(p[1]),5+i/3,0,7);g.fill()});
-  g.fillStyle='#63f0d0';g.shadowColor='#63f0d0';g.shadowBlur=16;g.beginPath();g.arc(X(cur.x),Y(cur.y),12,0,7);g.fill();g.shadowBlur=0;
+  let a=null;
+  if(want){
+    let c0=pos.c,r0=pos.r;const pts=[[c0,r0]];
+    want.path.slice(want.i).forEach(d=>{c0+=DIRS[d][0];r0+=DIRS[d][1];pts.push([c0,r0])});
+    g.setLineDash([10,8]);g.strokeStyle='#f3ead2aa';g.lineWidth=4;g.beginPath();
+    pts.forEach((p,i)=>i?g.lineTo(X(p[0]),X(p[1])):g.moveTo(X(p[0]),X(p[1])));g.stroke();g.setLineDash([]);
+    pts.slice(1).forEach((p,i)=>{
+      const next=i===0,d=want.path[want.i+i];
+      g.beginPath();g.roundRect(P+p[0]*cs+3,P+p[1]*cs+3,cs-6,cs-6,8);
+      g.fillStyle=next?`rgba(255,122,89,${.35+.2*Math.sin(t/110)})`:'#ffffff22';g.fill();
+      g.fillStyle=next?'#fff':'#ffffff88';g.font=`bold ${next?44:30}px sans-serif`;g.textAlign='center';g.textBaseline='middle';
+      g.fillText(GLY[d],X(p[0]),X(p[1]));
+    });
+    a=want.acc;
+    g.fillStyle='#f3ead2';g.font='bold 18px sans-serif';g.textAlign='left';g.textBaseline='alphabetic';
+    g.fillText((combo>1?`連擊 ×${combo}　`:'')+want.name,14,W-16-0);
+    const left=Math.max(0,1-(t-want.t0)/want.ms);g.fillStyle='#c8423b';g.fillRect(0,W-6,W*left,6);
+  }
+  trail.forEach((p,i)=>{g.fillStyle=`rgba(99,240,208,${(i+1)/trail.length*.4})`;g.beginPath();g.arc(X(p[0]),X(p[1]),4+i/2,0,7);g.fill()});
+  const ox=a?Math.max(-.5,Math.min(.5,a.x))*cs*.8:0,oy=a?Math.max(-.5,Math.min(.5,a.y))*cs*.8:0;
+  g.fillStyle='#63f0d0';g.shadowColor='#63f0d0';g.shadowBlur=16;g.beginPath();g.arc(X(pos.c)+ox,X(pos.r)+oy,12,0,7);g.fill();g.shadowBlur=0;
 }
 requestAnimationFrame(track);
-/* 觸控備援：手指在畫面上拖曳，位置對應軌道 */
-function touchMove(e){
-  if(!playing)return;const r=$('lane').getBoundingClientRect(),ox=cur.x;
-  cur.x=clamp((e.clientX-r.left-r.width*.027)/(r.width*.947));cur.y=clamp((e.clientY-r.top-r.height*.114)/(r.height*.772));moved(cur.x-ox);
-}
-$('stage').onpointerdown=touchMove;$('stage').onpointermove=e=>{if(e.buttons||e.pointerType==='touch')touchMove(e)};
+/* 觸控備援：手指拖曳，只看方向，位移約一格即完成一招 */
+let tp=null;
+$('stage').onpointerdown=e=>{tp={x:e.clientX,y:e.clientY}};
+$('stage').onpointerup=$('stage').onpointercancel=()=>{tp=null};
+$('stage').onpointermove=e=>{
+  if(!playing||!want||!tp)return;const cell=$('lane').getBoundingClientRect().width/3;
+  gesture((e.clientX-tp.x)/cell,(e.clientY-tp.y)/cell);tp={x:e.clientX,y:e.clientY};
+};
 Promise.all(SHEETS.map((s,k)=>cut(k,s))).then(book);
 </script></body></html>
