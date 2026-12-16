@@ -177,14 +177,45 @@ SHEETS.forEach((_,k)=>{
 /* 掃卡：比對內建卡面與已綁定的實體卡 */
 const unit=a=>{const m=a.reduce((s,v)=>s+v,0)/a.length,b=a.map(v=>v-m),n=Math.hypot(...b)||1;return b.map(v=>v/n)};
 const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
-function feat(src){
-  const c=document.createElement('canvas');c.width=c.height=224;c.getContext('2d').drawImage(src,0,0,224,224);
-  const s=document.createElement('canvas');s.width=8;s.height=12;const g=s.getContext('2d');g.drawImage(c,0,0,8,12);
-  const color=unit([...g.getImageData(0,0,8,12).data].filter((_,i)=>i%4<3));
-  let emb=null;if(model){const t=tf.tidy(()=>model.infer(c,true));emb=unit([...t.dataSync()]);t.dispose()}
-  return {color,emb};
+/* 特徵：對光線、白平衡、對比、卡片邊框多寡都不敏感
+   gray ＝ 灰階結構（正規化互相關）；color ＝ 各色頻道分別正規化；emb ＝ MobileNet 嵌入（模型載入後才有）
+   每張圖取多種裁切比例（1 / .9 / .8），比對時取最像的組合，容許卡片在畫面中較大或較小 */
+function crop(src,w,h,sc){
+  const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.imageSmoothingQuality='high';
+  const sw=src.width,sh=src.height;x.drawImage(src,sw*(1-sc)/2,sh*(1-sc)/2,sw*sc,sh*sc,0,0,w,h);return c;
 }
-const sim=(a,b)=>a.emb&&b.emb?.6*dot(a.emb,b.emb)+.4*dot(a.color,b.color):dot(a.color,b.color);
+function vec(src,sc){
+  const big=crop(src,48,64,sc),c=crop(big,12,16,1),d=c.getContext('2d').getImageData(0,0,12,16).data,gr=[],ch=[[],[],[]];
+  for(let i=0;i<192;i++){const r=d[i*4],g=d[i*4+1],b=d[i*4+2];gr.push(.3*r+.59*g+.11*b);ch[0].push(r);ch[1].push(g);ch[2].push(b)}
+  return {gray:unit(gr),color:unit([...unit(ch[0]),...unit(ch[1]),...unit(ch[2])])};
+}
+function feat(src,scales=[1,.9,.8]){
+  let emb=null;
+  if(model){const t=tf.tidy(()=>model.infer(crop(src,224,224,.94),true));emb=unit([...t.dataSync()]);t.dispose()}
+  return {v:scales.map(sc=>vec(src,sc)),emb};
+}
+function parts(q,r){            // q、r 為 feat() 結果 → 各分量相似度
+  let g=-1,c=-1;
+  q.v.forEach(a=>r.v.forEach(b=>{g=Math.max(g,dot(a.gray,b.gray));c=Math.max(c,dot(a.color,b.color))}));
+  return {g,c,e:q.emb&&r.emb?dot(q.emb,r.emb):null};
+}
+const Z=a=>{const m=a.reduce((s,v)=>s+v,0)/a.length,sd=Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/a.length)||1;return a.map(v=>(v-m)/sd)};
+/* 比對：每個分量先對「全部卡牌」做 z 分數（比誰最突出，而不是看絕對相似度），再加權合併 */
+function match(q){
+  const P=cards.map((d,i)=>{
+    if(!d.cv)return null;d.f=d.f||feat(d.cv);
+    let p=parts(q,d.f);
+    const b=save.bind[i];if(b&&b.v){const o=parts(q,b);p={g:Math.max(p.g,o.g),c:Math.max(p.c,o.c),e:p.e==null?o.e:o.e==null?p.e:Math.max(p.e,o.e)}}
+    return p;
+  });
+  const idx=P.map((p,i)=>p?i:-1).filter(i=>i>=0),useE=idx.every(i=>P[i].e!=null);
+  const zg=Z(idx.map(i=>P[i].g)),zc=Z(idx.map(i=>P[i].c)),ze=useE?Z(idx.map(i=>P[i].e)):null;
+  const sc=idx.map((_,k)=>useE?.5*ze[k]+.3*zg[k]+.2*zc[k]:.6*zg[k]+.4*zc[k]);
+  const o=sc.map((v,k)=>[v,idx[k]]).sort((a,b)=>b[0]-a[0]);
+  return {best:o[0][1],z:o[0][0],gap:o[0][0]-o[1][0],second:o[1][1],raw:P[o[0][1]]};
+}
+const OKZ=2.5,OKGAP=.25;            // 通過門檻：最高分需明顯突出
+const confident=m=>m.z>=OKZ&&m.gap>=OKGAP;
 $('bCam').onclick=async()=>{
   if(camOn){const v=$('cam');(v.srcObject?v.srcObject.getTracks():[]).forEach(t=>t.stop());v.srcObject=null;camOn=false;calS=null;gprev=null;$('bCam').textContent='📷 相機';return say('相機已關閉，仍可用手指滑動遊玩。')}
   try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});$('cam').srcObject=s;await $('cam').play();camOn=true;$('bCam').textContent='📷 關閉相機';say('相機已開，模型載入中…')}
@@ -194,13 +225,10 @@ $('bCam').onclick=async()=>{
 };
 $('bScan').onclick=()=>{
   if(!camOn||playing)return say('請先開相機。');
-  const v=$('cam'),B=$('stage').getBoundingClientRect(),R=$('guide').getBoundingClientRect(),k=Math.max(B.width/v.videoWidth,B.height/v.videoHeight);
-  const c=document.createElement('canvas');c.width=300;c.height=400;
-  c.getContext('2d').drawImage(v,(v.videoWidth-R.width/k)/2,(v.videoHeight-R.height/k)/2,R.width/k,R.height/k,0,0,300,400);
-  shot=feat(c);let best=-1,top=0;
-  cards.forEach((d,i)=>{if(!d.cv)return;d.f=d.f||feat(d.cv);let s=sim(shot,d.f);if(save.bind[i])s=Math.max(s,sim(shot,save.bind[i]));if(s>top){top=s;best=i}});
-  if(top>.7){if(save.own[best]){sel=best;hero()}else get(best);say(`辨識為「${cards[best].name}」（相似度 ${Math.round(top*100)}%）。認錯可到卡冊選正確角色再按綁定。`)}
-  else say('認不出這張卡。請在卡冊選角色，再按「綁定」。');
+  shot=grab();const m=match(shot),r=m.raw;
+  const info=`（突出度 ${m.z.toFixed(1)}／領先 ${m.gap.toFixed(1)}；結構 ${Math.round(r.g*100)}% 色彩 ${Math.round(r.c*100)}%${r.e==null?'':' 特徵 '+Math.round(r.e*100)+'%'}）`;
+  if(confident(m)){const best=m.best;if(save.own[best]){sel=best;hero()}else get(best);say(`辨識為「${cards[best].name}」${info}。認錯可到卡冊選正確角色再按綁定。`)}
+  else say(`認不出這張卡${info}。最像「${cards[m.best].name}」，請對準讓卡片填滿虛線框、避免反光；或在卡冊選角色再按「綁定」。`);
 };
 $('bBind').onclick=()=>{
   if(!shot||sel<0)return say('請先掃卡，並在卡冊選角色。');
@@ -269,11 +297,6 @@ function grab(){
   c.getContext('2d').drawImage(v,(v.videoWidth-R.width/k)/2,(v.videoHeight-R.height/k)/2,R.width/k,R.height/k,0,0,300,400);
   return feat(c);
 }
-function match(sh){
-  let best=-1,top=0;
-  cards.forEach((d,i)=>{if(!d.cv)return;d.f=d.f||feat(d.cv);let s=sim(sh,d.f);if(save.bind[i])s=Math.max(s,sim(sh,save.bind[i]));if(s>top){top=s;best=i}});
-  return {best,top};
-}
 let scanning=false;
 async function ready(){
   if(!camOn)return true;
@@ -283,9 +306,10 @@ async function ready(){
   let prev=-1,hit=-1;const t0=performance.now();
   while(scanning&&camOn&&performance.now()-t0<25000){
     await new Promise(r=>setTimeout(r,500));if(!scanning||!camOn||!$('cam').videoWidth)continue;
-    const {best,top}=match(grab());
-    if(top>.7&&best===prev){hit=best;break}
-    prev=top>.7?best:-1;
+    const m=match(grab());
+    say(`掃描中…最像「${cards[m.best].name}」（突出度 ${m.z.toFixed(1)}）`);
+    if(confident(m)&&m.best===prev){hit=m.best;break}
+    prev=confident(m)?m.best:-1;
   }
   const timeout=scanning&&camOn;scanning=false;
   if(hit<0){say(timeout?'掃不到卡片，請讓卡片填滿虛線框，或到卡冊選角色後按「綁定」。':'已取消。');return false}
